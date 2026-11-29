@@ -1,0 +1,79 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "Application-Code/**"
+      - ".github/workflows/ci.yml"
+  workflow_dispatch:
+
+env:
+  IMAGE_PREFIX: ghcr.io/gaurav-basnet26/three-tier
+  GITOPS_REPO: Gaurav-Basnet26/three-tier-gitops
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      tag: ${{ steps.vars.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: vars
+        run: echo "tag=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push backend
+        uses: docker/build-push-action@v6
+        with:
+          context: ./Application-Code/backend
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ env.IMAGE_PREFIX }}-backend:${{ steps.vars.outputs.tag }}
+
+      - name: Build and push frontend
+        uses: docker/build-push-action@v6
+        with:
+          context: ./Application-Code/frontend
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ env.IMAGE_PREFIX }}-frontend:${{ steps.vars.outputs.tag }}
+
+  update-gitops:
+    needs: build-and-push
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout GitOps repo
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.GITOPS_REPO }}
+          token: ${{ secrets.GITOPS_PAT }}
+          path: gitops
+
+      - name: Update image tags
+        working-directory: gitops
+        run: |
+          TAG=${{ needs.build-and-push.outputs.tag }}
+          yq -i ".backend.image.tag = \"$TAG\"" environments/dev/values.yaml
+          yq -i ".frontend.image.tag = \"$TAG\"" environments/dev/values.yaml
+
+      - name: Commit and push
+        working-directory: gitops
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add environments/dev/values.yaml
+          git diff --cached --quiet || git commit -m "ci: deploy ${{ needs.build-and-push.outputs.tag }} to dev"
+          git push

@@ -1,0 +1,31 @@
+services:
+  mongodb:
+    image: mongo:6
+    container_name: mongodb
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo-data:/data/db
+
+  backend:
+    build: ./Application-Code/backend
+    container_name: backend
+    environment:
+      - MONGO_CONN_STR=mongodb://mongodb:27017/todo
+    ports:
+      - "8081:8080"
+    depends_on:
+      - mongodb
+
+  frontend:
+    build: ./Application-Code/frontend
+    container_name: frontend
+    environment:
+      - REACT_APP_BACKEND_URL=http://localhost:8081/api/tasks
+    ports:
+      - "3000:3000"
+    depends_on:
+      - backend
+
+volumes:
+  mongo-data:
